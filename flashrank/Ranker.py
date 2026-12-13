@@ -212,10 +212,11 @@ class Ranker:
 
             messages.append(self._get_postfix_prompt(query, num_of_passages))
             raw_ranks = self.llm_model.create_chat_completion(messages)
-            results = []
-            for rank in raw_ranks["choices"][0]["message"]["content"].split(" > "):
-                results.append(result_map[int(rank.strip("[]"))])
-            return results    
+            content = raw_ranks["choices"][0]["message"]["content"]
+            ranks = [int(rank.strip("[]")) for rank in content.split(" > ")]
+            if len(ranks) != num_of_passages or set(ranks) != result_map.keys():
+                raise ValueError("Listwise ranking must be a permutation of the passage IDs")
+            return [result_map[rank] for rank in ranks]
 
         # self.session will be instantiated for ONNX based pairwise CE models
         else:
