@@ -222,20 +222,24 @@ class Ranker:
             self.logger.debug("Running pairwise ranking..")
             query_passage_pairs = [[query, passage["text"]] for passage in passages]
 
-            input_text = self.tokenizer.encode_batch(query_passage_pairs)
-            input_ids = np.array([e.ids for e in input_text])
-            token_type_ids = np.array([e.type_ids for e in input_text])
-            attention_mask = np.array([e.attention_mask for e in input_text])
+            # One pair per run: no padding work, and each score is independent of its batch neighbours
+            # (padding changed int8 model scores by up to 0.09 in batched runs).
+            logit_rows = []
+            for pair in query_passage_pairs:
+                input_text = self.tokenizer.encode_batch([pair])
+                input_ids = np.array([e.ids for e in input_text])
+                token_type_ids = np.array([e.type_ids for e in input_text])
+                attention_mask = np.array([e.attention_mask for e in input_text])
 
-            use_token_type_ids = token_type_ids is not None and not np.all(token_type_ids == 0)
+                use_token_type_ids = token_type_ids is not None and not np.all(token_type_ids == 0)
 
-            onnx_input = {"input_ids": input_ids.astype(np.int64), "attention_mask": attention_mask.astype(np.int64)}
-            if use_token_type_ids:
-                onnx_input["token_type_ids"] = token_type_ids.astype(np.int64)
+                onnx_input = {"input_ids": input_ids.astype(np.int64), "attention_mask": attention_mask.astype(np.int64)}
+                if use_token_type_ids:
+                    onnx_input["token_type_ids"] = token_type_ids.astype(np.int64)
 
-            outputs = self.session.run(None, onnx_input)
+                logit_rows.append(self.session.run(None, onnx_input)[0])
 
-            logits = outputs[0]
+            logits = np.concatenate(logit_rows)
 
             if logits.shape[1] == 1:
                 scores = 1 / (1 + np.exp(-logits.flatten()))
